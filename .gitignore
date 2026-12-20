@@ -1,0 +1,14 @@
+node_modules/
+stage/
+out/
+ci/Panda.icns
+ci/build.json
+*.p12
+*.p8
+*.pem
+*.key
+*.mobileprovision
+.env*
+.DS_Store
+*.app/
+*.zip

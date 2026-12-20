@@ -22,4 +22,10 @@ trap 'rm -rf "$dir"' EXIT
 file="$dir/Panda-Studio-$v-Mac.zip"
 /usr/bin/ditto -c -k --keepParent "$app" "$file"
 shasum -a 256 "$file"
-gh release create "v$v" "$file" --repo lapisdolphin/Panda-Studio --draft --title "Panda Studio $v" --notes "Apple Silicon Mac release. Add tested changes before publishing."
+opts=(--draft)
+if [[ "${MODE:-draft}" == publish ]]; then
+  opts=(--latest)
+fi
+gh release create "v$v" "$file" --repo lapisdolphin/Panda-Studio "${opts[@]}" \
+  --target "${GITHUB_SHA:-main}" --title "Panda Studio $v" \
+  --notes "Apple Silicon Mac release. Save your project before updating."

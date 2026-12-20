@@ -1,17 +1,32 @@
-# Panda Studio Mac releases
+# Panda Studio • Mac releases
 
-This kit contains the updater module, offline tests, and a draft release helper. It omits private project content and is not the full application. Keep the existing README.
+## First setup
 
-## Test
+1. Review the release branch and merge it into main. The workflow only appears in Actions after it is on the default branch.
+2. In Actions → Panda Studio Mac release → Run workflow, select main and **test**. No Apple credentials or editor source are required for tests.
+3. Review the separate release source kit before putting its app folder at the repo root. All files committed here will be public. The editor includes images. Confirm redistribution rights for art, runtime, models and third-party notices. Keep personal projects, narration, credentials and the private preview out of the repository. Automated checks only catch some forms of embedded demo content.
+4. Select **build** on main to check unsigned packaging. This does not upload a release or provide an installable build. Confirm the packaged version matches app/VERSION.
+5. Under Settings → Environments create **mac-release**, restrict deployments to main and trusted version tags, and require approval where available. Protect main and v* tags. Store the following only in environment secrets. Never send credentials in chat, commit them or print them in logs.
 
-Run `node test.cjs` and `node github-test.cjs` from this directory with Node 24. They use local fixtures and publish nothing.
+| Secret | Value |
+| --- | --- |
+| CSC_LINK | Base64 of an exported Developer ID Application certificate with its private key in a password-protected .p12 |
+| CSC_KEY_PASSWORD | Password for that export |
+| APPLE_ID | Apple account used for notarization |
+| APPLE_APP_SPECIFIC_PASSWORD | App-specific password for notarization |
+| APPLE_TEAM_ID | Ten-character Apple developer team identifier |
 
-## Prepare a release
+## Release controls
 
-1. Build the full app on macOS with a new stable version in package.json and both bundle version fields. Keep the bundle identifier studio.panda.animation. Include the updater under Contents/Resources/app/updates.cjs. Copy the reviewed file from this branch into the build before signing. The draft helper checks for a byte-for-byte match. Make changes before signing.
-2. Check distribution rights for artwork, audio, model licenses and bundled examples. Remove private projects. Sign with Developer ID Application, notarize and staple. Never commit keys or credentials. The ad hoc preview is for private testing only.
-3. With GitHub CLI authenticated on your Mac, run `bash draft-mac.sh "/path/to/Panda Studio.app"`. This creates an unpublished release in lapisdolphin/Panda-Studio. It requires a signed and stapled app, Xcode tools and repository write access.
-4. Review the draft, attach notes, test on another Mac and confirm the filename is Panda-Studio-X.Y.Z-Mac.zip. Publish it as the latest stable release only when ready. GitHub must report a SHA-256 digest for the uploaded ZIP. Keep old assets intact.
-5. Validate upgrading a previous signed version using the same Apple team. Test Later, restart, session recovery and rollback. Test on a clean Mac before broad distribution. Versions before 8.2 need one manual replacement to use the GitHub feed.
+- **test** runs local updater checks and staging tests. It is the default.
+- **build** packages an unsigned Apple Silicon app on a Mac runner for validation only.
+- **draft** signs, notarizes, verifies and uploads a draft for review. Test the attached ZIP on a clean Apple Silicon Mac and test an upgrade before publishing the draft from Releases. Do not run publish again for the same version.
+- **publish** performs the same checks and immediately creates a public latest release. Pushing a new vX.Y.Z tag for a reviewed commit on main also selects publish. The tag must match app/VERSION. Only use this path once draft testing is complete and for later versions. Use a new higher version each time.
 
-New installs query the public latest-release endpoint on launch and every four hours. Local-only settings survive upgrades. GitHub will receive standard network metadata. No project files are sent to GitHub during checks.
+The desktop updater looks for Panda-Studio-X.Y.Z-Mac.zip with GitHub's SHA-256 digest. Drafts and prereleases stay out of the latest stable feed. Use the same signing team for every version. Avoid replacing released files. Ship a newer patch to correct problems.
+
+## Local verification
+
+Run node test.cjs, node github-test.cjs, and node ci/stage.cjs --test from this directory. For a packaging rehearsal in a clean checkout, supply app/, run MODE=build node ci/stage.cjs, npm ci --prefix ci --ignore-scripts and MODE=build bash ci/build.sh. Use a fresh checkout for the next run.
+
+The source kit includes app/VERSION, Panda.icns, Editor.html, engine.py, main.cjs, preload.cjs, requirements.txt, setup.sh and studio.py. The updater comes from src/updates.cjs. Staging copies only these files, and generates package.json and the builder configuration. The updater sends no project files to GitHub.
