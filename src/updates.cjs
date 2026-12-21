@@ -123,12 +123,60 @@ async function remote(url) {
   }
   return manifest(JSON.parse(Buffer.concat(chunks)), url)
 }
+// Only consider updater-owned filenames beside the live app or inside its inbox.
+function candidates(live, inbox, current) {
+  const list = []
+  if (path.basename(live) !== 'Panda Studio.app') return list
+  for (const dir of [path.dirname(live), inbox]) {
+    if (!fs.existsSync(dir) || fs.lstatSync(dir).isSymbolicLink()) continue
+    for (const d of fs.readdirSync(dir, {withFileTypes:true})) {
+      const file = path.join(dir, d.name)
+      if (dir === inbox && d.isFile()) {
+        const m = /^Panda-Studio-([0-9.]+)-Mac(?:-Lite)?\.zip$/.exec(d.name)
+        if (!m || !valid(m[1]) || compare(m[1],current)>0) continue
+      } else if (dir !== inbox && d.isDirectory()) {
+        const m = /^Panda Studio ([0-9.]+) Backup (\d{13})\.app$/.exec(d.name)
+        if (!m || !valid(m[1]) || compare(m[1],current)>=0) continue
+        try {
+          const pkg = JSON.parse(fs.readFileSync(path.join(file,'Contents/Resources/app/package.json'),'utf8'))
+          if (pkg.name !== 'panda-studio' || pkg.version !== m[1]) continue
+        } catch {continue}
+      } else continue
+      const stat = fs.lstatSync(file)
+      list.push({file,dev:stat.dev,ino:stat.ino,mtime:stat.mtimeMs})
+    }
+  }
+  return list
+}
+async function reviewStorage(live,inbox,current,prompt,shell,manual) {
+  const rows = candidates(live,inbox,current)
+  if (!rows.length) {
+    if (manual) await prompt('No old updates found','Old installers in Downloads can be reviewed separately in Finder.')
+    return
+  }
+  const items = rows.slice(0,8)
+  const a = await prompt('Remove old Panda Studio files?',items.map(x=>x.file).join('\n')+
+    '\n\nCheck that this version works first. Moving these backups and installers to Trash removes your local rollback copies. Space is freed when you empty Trash. Projects and AI models stay in place.',
+    ['Move listed files to Trash','Keep files'])
+  if (a.response!==0) return
+  const fresh=candidates(live,inbox,current)
+  const skipped=[]
+  for (const r of items) {
+    if (!fresh.some(f=>f.file===r.file && f.dev===r.dev && f.ino===r.ino && f.mtime===r.mtime)) {
+      skipped.push(r.file)
+      continue
+    }
+    try { await shell.trashItem(r.file) } catch { skipped.push(r.file) }
+  }
+  if(skipped.length) await prompt('Some files were kept',skipped.join('\n'))
+}
+
 function local(dir) {
   const choices = []
   for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
-    const m = /^Panda-Studio-([0-9.]+)-Mac\.zip$/.exec(f.name)
+    const m = /^Panda-Studio-([0-9.]+)-Mac(-Lite)?\.zip$/.exec(f.name)
     if (f.isFile() && m && valid(m[1]))
-      choices.push({ version: m[1], file: path.join(dir, f.name), source: dir })
+      choices.push({ lite: !!m[2], version: m[1], file: path.join(dir, f.name), source: dir })
   }
   return choices.sort((a, b) => compare(b.version, a.version))[0]
 }
@@ -175,13 +223,21 @@ async function prepare(item, live) {
     const zip = path.join(dir, 'release.zip'),
       out = path.join(dir, 'unpacked'),
       next = path.join(out, 'Panda Studio.app')
-    await transfer(item, zip)
+    if (item.file) {
+      try { fs.copyFileSync(item.file, zip, fs.constants.COPYFILE_FICLONE_FORCE) }
+      catch { await transfer(item,zip) }
+    } else await transfer(item, zip)
     await run('/usr/bin/ditto', ['-x', '-k', zip, out], { timeout: 180000 })
     if (
       fs.realpathSync(next) !==
       path.join(fs.realpathSync(dir), 'unpacked', 'Panda Studio.app')
     )
       throw Error('Unexpected application path.')
+    if (item.lite && item.file) {
+      const contents = path.join(next,'Contents')
+      if (fs.realpathSync(contents)!==contents || fs.readdirSync(contents).includes('Frameworks')) throw Error('Invalid compact update.')
+      await run('/bin/cp',['-cR',path.join(live,'Contents','Frameworks'),path.join(contents,'Frameworks')],{timeout:180000})
+    }
     const plist = path.join(next, 'Contents', 'Info.plist')
     for (const [key, value] of Object.entries({
       CFBundleIdentifier: 'studio.panda.animation',
@@ -245,6 +301,17 @@ function make(
       cancelId: buttons.length - 1,
       defaultId: buttons.length - 1,
     })
+  async function cleanup(manual) {
+    if (busy || pending || !window()) return
+    busy=true
+    try {
+      const marker = path.join(store,'storage-reviewed-'+current)
+      if (!manual && fs.existsSync(marker)) return
+      await reviewStorage(live,inbox,current,prompt,shell,manual)
+      if (!fs.existsSync(marker)) fs.writeFileSync(marker,'1',{flag:'wx'})
+    } catch(e) { if(manual) await prompt('Could not inspect storage',e.message) }
+    finally {busy=false}
+  }
   async function settings() {
     if (busy || pending) return
     const a = await prompt(
@@ -381,9 +448,11 @@ function make(
     has: () => !!pending,
     start() {
       setTimeout(() => check(), 3500)
+      setTimeout(()=>cleanup(false), 30000)
       setInterval(() => check(), 4 * 3600000)
     },
     menu: [
+      {label:'Review Update Storage…',click:()=>cleanup(true)},
       { label: 'Check for Updates…', click: () => check(true) },
       { label: 'Open Updates Folder', click: () => shell.openPath(inbox) },
       { label: 'Update Source…', click: settings },
@@ -391,6 +460,7 @@ function make(
   }
 }
 module.exports = {
+  candidates, reviewStorage,
   api,
   release,
   remote,
